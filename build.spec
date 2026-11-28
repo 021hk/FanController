@@ -36,6 +36,11 @@ datas += collect_data_files('pythonnet')
 datas += collect_data_files('clr_loader')
 datas += collect_data_files('webview')
 
+# Bundle LibreHardwareMonitor.exe + ALL its DLLs
+for f in os.listdir('.'):
+    if f.lower().endswith(('.exe', '.dll', '.config')):
+        datas.append((f, '.'))
+
 # Also collect submodules
 hiddenimports += collect_submodules('pythonnet')
 hiddenimports += collect_submodules('clr_loader')

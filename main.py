@@ -36,13 +36,52 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # Hardware Monitor - WMI only (no LHM.exe, no pythonnet)
 # ============================================================
 class HardwareMonitor:
-    """Reads CPU/GPU temps via PowerShell WMI - no external deps"""
+    """Reads CPU/GPU temps - launches LHM.exe for WMI, falls back to nvidia-smi"""
 
     def __init__(self):
+        self._lhm_process = None
         self._has_lhm_wmi = self._check_wmi("root/LibreHardwareMonitor")
         self._has_ohm_wmi = self._check_wmi("root/OpenHardwareMonitor")
         self._has_nvidia = self._check_nvidia()
+
+        # If no WMI namespace, try launching LHM.exe
+        if not self._has_lhm_wmi and not self._has_ohm_wmi:
+            self._launch_lhm()
+            time.sleep(3)
+            self._has_lhm_wmi = self._check_wmi("root/LibreHardwareMonitor")
+
         log.info(f"HW Monitor: LHM-WMI={self._has_lhm_wmi} OHM-WMI={self._has_ohm_wmi} nvidia-smi={self._has_nvidia}")
+
+    def _find_lhm_exe(self):
+        """Find LHM.exe in bundled paths"""
+        for path in [getattr(sys, '_MEIPASS', ''),
+                     os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else '',
+                     os.path.dirname(os.path.abspath(__file__))]:
+            if path:
+                candidate = os.path.join(path, "LibreHardwareMonitor.exe")
+                if os.path.exists(candidate):
+                    return candidate
+        return None
+
+    def _launch_lhm(self):
+        """Launch LHM.exe as background process"""
+        lhm = self._find_lhm_exe()
+        if not lhm:
+            log.warning("LHM.exe not found in search paths")
+            return
+        try:
+            startupinfo = subprocess.STARTUPINFO()
+            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = 0
+            self._lhm_process = subprocess.Popen(
+                [lhm, "--run"],
+                startupinfo=startupinfo,
+                creationflags=0x08000000,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+            log.info(f"LHM.exe started (PID={self._lhm_process.pid})")
+        except Exception as e:
+            log.error(f"LHM.exe launch failed: {e}")
 
     def _ps(self, script, timeout=5):
         """Run PowerShell script silently"""
@@ -70,15 +109,17 @@ class HardwareMonitor:
         return False
 
     def read(self):
-        """Returns dict: {cpu: float, gpu: float}"""
+        """Returns dict: {cpu: float, gpu: float, cpu_name: str, gpu_name: str}"""
         result = {"cpu": 0.0, "gpu": 0.0, "cpu_name": "", "gpu_name": ""}
 
         # Try LHM/OHM WMI first (most accurate)
-        for ns in ["root/LibreHardwareMonitor", "root/OpenHardwareMonitor"]:
-            if not (self._has_lhm_wmi or self._has_ohm_wmi):
+        for ns_name, ns_available in [("root/LibreHardwareMonitor", self._has_lhm_wmi),
+                                       ("root/OpenHardwareMonitor", self._has_ohm_wmi)]:
+            if not ns_available:
                 continue
+
             out = self._ps(f'''try{{
-                $s = Get-CimInstance -Namespace "{ns}" -ClassName Sensor -ErrorAction Stop |
+                $s = Get-CimInstance -Namespace "{ns_name}" -ClassName Sensor -ErrorAction Stop |
                     Where-Object {{ $_.SensorType -eq "Temperature" -and $_.Value -gt 0 }}
                 foreach($x in $s){{ Write-Output ($x.Value.ToString()+'|'+$x.Name+'|'+$x.Parent) }}
             }}catch{{}}''', timeout=4)
@@ -101,22 +142,30 @@ class HardwareMonitor:
                 if val <= 0 or val > 200:
                     continue
 
-                name = parts[1].lower() if len(parts) > 1 else ""
-                parent = parts[2].lower() if len(parts) > 2 else ""
-                combined = name + " " + parent
+                sn = parts[1].lower() if len(parts) > 1 else ""
+                pn = parts[2].lower() if len(parts) > 2 else ""
+                combined = sn + " " + pn
 
-                # Skip non-relevant sensors
-                if any(k in combined for k in ["nvme","sata","hdd","ssd","disk","motherboard","lpc","temperature #","temperature 1","memory","distance","average"]):
+                # Only exclude obvious non-GPU/CPU sensors
+                if any(k in combined for k in ["nvme", "sata", "hdd", "ssd", "disk",
+                        "motherboard", "lpc", "distance", "average"]):
                     continue
 
-                # GPU check first (GPU Core contains "core")
-                is_gpu = any(k in name for k in ["gpu","hot spot","hotspot"]) or any(k in parent for k in ["gpu","nvidiagpu","amdgpu","intelgpu","gpu-nvidia","gpu-amd","gpu-intel"])
-                is_cpu = (any(k in parent for k in ["intelcpu","amdcpu"]) or (any(k in name for k in ["cpu","package","tdie","tctl"]) and "gpu" not in combined)) and "distance" not in name and "average" not in name
+                # GPU: check parent first (most reliable)
+                is_gpu = any(k in pn for k in ["gpu", "nvidiagpu", "amdgpu", "intelgpu",
+                                                "gpu-nvidia", "gpu-amd", "gpu-intel"])
+                if not is_gpu:
+                    is_gpu = any(k in sn for k in ["gpu", "hot spot", "hotspot",
+                                                    "gpu core", "gpu memory"])
 
-                if is_gpu and not is_cpu:
-                    gpu_temps.append((val, parts[1] if len(parts)>1 else "", parts[2] if len(parts)>2 else ""))
+                is_cpu = any(k in pn for k in ["intelcpu", "amdcpu"])
+                if not is_cpu and not is_gpu:
+                    is_cpu = any(k in sn for k in ["cpu", "package", "tdie", "tctl"]) and "gpu" not in combined
+
+                if is_gpu:
+                    gpu_temps.append((val, parts[1] if len(parts) > 1 else "", parts[2] if len(parts) > 2 else ""))
                 elif is_cpu:
-                    cpu_temps.append((val, parts[1] if len(parts)>1 else "", parts[2] if len(parts)>2 else ""))
+                    cpu_temps.append((val, parts[1] if len(parts) > 1 else "", parts[2] if len(parts) > 2 else ""))
 
             if cpu_temps:
                 cpu_temps.sort(key=lambda x: -x[0])
@@ -150,7 +199,13 @@ class HardwareMonitor:
         return result
 
     def close(self):
-        pass
+        if self._lhm_process:
+            try:
+                self._lhm_process.terminate()
+                self._lhm_process.wait(timeout=3)
+            except:
+                try: self._lhm_process.kill()
+                except: pass
 
 
 # ============================================================

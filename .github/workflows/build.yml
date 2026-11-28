@@ -24,6 +24,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller pywin32
 
+      - name: Download LibreHardwareMonitor v0.9.4 (WMI support)
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.4/LibreHardwareMonitor-net472.zip'
+          Invoke-WebRequest -Uri $url -OutFile lhm.zip
+          Expand-Archive -Path lhm.zip -DestinationPath lhm_extracted -Force
+          Get-ChildItem -Path lhm_extracted -Recurse -File | ForEach-Object {
+            Copy-Item $_.FullName -Destination '.' -Force
+          }
+          Remove-Item lhm.zip -Force
+          Remove-Item lhm_extracted -Recurse -Force
+          Write-Host "LHM files:"
+          Get-ChildItem -Filter '*.exe' | Format-Table Name, Length
+          (Get-ChildItem -Filter '*.dll').Count
+
       - name: Build with PyInstaller
         run: pyinstaller build.spec --noconfirm --clean
 
