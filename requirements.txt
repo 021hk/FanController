@@ -1,0 +1,10 @@
+# Fan Controller v3.0 - Lightweight Edition
+# No PyQt6, no LHM.exe, no pythonnet
+# Uses pywebview (system WebView2) + HTML/CSS/JS
+
+pywebview>=4.4
+pyserial>=3.5
+websocket-client>=1.7
+Pillow>=10.0
+# NOTE: No PyQt6, no pystray, no keyboard, no pythonnet, no WMI
+# Total deps: ~5MB vs ~60MB with PyQt6

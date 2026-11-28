@@ -36,33 +36,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller pywin32
 
-      - name: Download LibreHardwareMonitor v0.9.4 (last version with WMI namespace)
-        working-directory: pc_app
-        shell: pwsh
-        run: |
-          $ProgressPreference = 'SilentlyContinue'
-          # IMPORTANT: v0.9.5+ removed WMI namespace. We need v0.9.4 for WMI.
-          # v0.9.4 is only 1.8MB (vs v0.9.6 which is 6.5MB and has no WMI)
-          $url = 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.4/LibreHardwareMonitor-net472.zip'
-          Write-Host "Downloading LHM v0.9.4 (with WMI support)..."
-          Invoke-WebRequest -Uri $url -OutFile lhm.zip
-          Expand-Archive -Path lhm.zip -DestinationPath lhm_extracted -Force
-          
-          # Copy ALL files from LHM (exe + all DLLs - they're all needed)
-          Get-ChildItem -Path lhm_extracted -Recurse -File | ForEach-Object {
-            # Copy to root (flatten directory structure for simplicity)
-            $dest = Join-Path '.' $_.Name
-            Copy-Item $_.FullName -Destination $dest -Force
-          }
-          
-          Remove-Item lhm.zip -Force
-          Remove-Item lhm_extracted -Recurse -Force
-          
-          Write-Host "Bundled .exe files:"
-          Get-ChildItem -Filter '*.exe' | Format-Table Name, Length
-          Write-Host "Bundled .dll count:"
-          (Get-ChildItem -Filter '*.dll').Count
-
       - name: Generate icon
         working-directory: pc_app
         run: python icon_generator.py

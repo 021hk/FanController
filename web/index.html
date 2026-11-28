@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fan Controller</title>
+<style>
+:root {
+  --bg: #0a0e1a;
+  --card: #111827;
+  --card2: #1a2332;
+  --primary: #00d2ff;
+  --accent: #3a7bd5;
+  --danger: #ff3b5c;
+  --success: #00e676;
+  --warning: #ffc107;
+  --text: #e0e6ed;
+  --muted: #6b7d8f;
+  --border: rgba(0,210,255,0.15);
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+body {
+  background:var(--bg);
+  color:var(--text);
+  font-family:'Tahoma','Segoe UI',sans-serif;
+  overflow:hidden;
+  user-select:none;
+  -webkit-user-select:none;
+}
+
+/* Layout */
+.app {
+  display:flex;
+  flex-direction:column;
+  height:100vh;
+  padding:16px;
+  gap:12px;
+}
+
+/* Header */
+.header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+}
+.logo {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  font-size:18px;
+  font-weight:bold;
+  color:var(--primary);
+}
+.logo svg { width:24px; height:24px; }
+
+.conn-badge {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding:6px 14px;
+  border-radius:20px;
+  background:var(--card2);
+  font-size:12px;
+  cursor:pointer;
+  transition:all 0.2s;
+}
+.conn-badge:hover { background:#223044; }
+.conn-dot {
+  width:10px; height:10px;
+  border-radius:50%;
+  background:var(--danger);
+  transition:all 0.3s;
+}
+.conn-dot.on {
+  background:var(--success);
+  box-shadow:0 0 10px var(--success);
+  animation:pulse 2s infinite;
+}
+@keyframes pulse { 50% { opacity:0.5; } }
+
+/* Main grid */
+.grid {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:12px;
+  flex:1;
+}
+
+/* Fan card */
+.fan-card {
+  background:var(--card);
+  border:1px solid var(--border);
+  border-radius:16px;
+  padding:20px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:10px;
+  position:relative;
+  overflow:hidden;
+}
+.fan-card::before {
+  content:'';
+  position:absolute;
+  top:0; left:0; right:0;
+  height:3px;
+  background:linear-gradient(90deg, transparent, var(--primary), transparent);
+}
+.fan-card.gpu::before {
+  background:linear-gradient(90deg, transparent, var(--danger), transparent);
+}
+
+.fan-label {
+  font-size:14px;
+  font-weight:bold;
+  color:var(--muted);
+  text-transform:uppercase;
+  letter-spacing:1px;
+}
+
+/* Circular gauge */
+.gauge {
+  width:140px; height:140px;
+  position:relative;
+}
+.gauge svg { width:100%; height:100%; transform:rotate(-90deg); }
+.gauge-bg { stroke:rgba(255,255,255,0.05); stroke-width:8; fill:none; }
+.gauge-fill {
+  stroke:var(--primary);
+  stroke-width:8;
+  fill:none;
+  stroke-linecap:round;
+  transition:stroke-dashoffset 0.5s ease;
+}
+.gpu .gauge-fill { stroke:var(--danger); }
+.gauge-text {
+  position:absolute;
+  top:50%; left:50%;
+  transform:translate(-50%,-50%);
+  text-align:center;
+}
+.gauge-temp {
+  font-size:32px;
+  font-weight:bold;
+  color:var(--text);
+}
+.gauge-temp .unit { font-size:16px; color:var(--muted); }
+.gauge-rpm {
+  font-size:11px;
+  color:var(--muted);
+  margin-top:2px;
+}
+
+/* Fan blades animation */
+.fan-blades {
+  position:absolute;
+  top:50%; left:50%;
+  width:60px; height:60px;
+  transform:translate(-50%,-50%);
+  animation:spin 0s linear infinite;
+  opacity:0.3;
+}
+@keyframes spin { to { transform:translate(-50%,-50%) rotate(360deg); } }
+
+/* Slider */
+.slider-row {
+  width:100%;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  margin-top:4px;
+}
+.slider-row label { font-size:12px; color:var(--muted); min-width:30px; }
+.slider-row .val { font-size:14px; font-weight:bold; color:var(--primary); min-width:40px; text-align:left; }
+.gpu .slider-row .val { color:var(--danger); }
+input[type=range] {
+  -webkit-appearance:none;
+  flex:1;
+  height:6px;
+  background:rgba(255,255,255,0.08);
+  border-radius:3px;
+  outline:none;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance:none;
+  width:18px; height:18px;
+  border-radius:50%;
+  background:var(--primary);
+  cursor:pointer;
+  box-shadow:0 0 8px var(--primary);
+}
+.gpu input[type=range]::-webkit-slider-thumb {
+  background:var(--danger);
+  box-shadow:0 0 8px var(--danger);
+}
+
+/* Bottom bar */
+.bottom-bar {
+  display:flex;
+  gap:10px;
+  align-items:center;
+}
+
+/* Big buttons */
+.btn {
+  padding:12px 24px;
+  border:none;
+  border-radius:12px;
+  font-family:inherit;
+  font-size:14px;
+  font-weight:bold;
+  cursor:pointer;
+  transition:all 0.2s;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+}
+.btn-primary {
+  background:linear-gradient(135deg, var(--primary), var(--accent));
+  color:#000;
+  flex:1;
+}
+.btn-primary:hover { filter:brightness(1.15); }
+.btn-danger {
+  background:linear-gradient(135deg, var(--danger), #c91836);
+  color:#fff;
+  flex:1;
+}
+.btn-danger:hover { filter:brightness(1.15); }
+.btn-success {
+  background:linear-gradient(135deg, var(--success), #00b248);
+  color:#000;
+  flex:1;
+}
+.btn-ghost {
+  background:var(--card2);
+  color:var(--text);
+  border:1px solid var(--border);
+}
+.btn-ghost:hover { background:#223044; }
+.btn-ghost.active {
+  background:var(--primary);
+  color:#000;
+  border-color:var(--primary);
+}
+
+/* Profile selector */
+.profile-row {
+  display:flex;
+  gap:6px;
+  flex:1;
+}
+.profile-btn {
+  flex:1;
+  padding:8px 4px;
+  background:var(--card2);
+  border:1px solid transparent;
+  border-radius:8px;
+  color:var(--muted);
+  font-size:11px;
+  font-family:inherit;
+  cursor:pointer;
+  transition:all 0.2s;
+  text-align:center;
+}
+.profile-btn:hover { color:var(--text); }
+.profile-btn.active {
+  background:rgba(0,210,255,0.1);
+  border-color:var(--primary);
+  color:var(--primary);
+}
+
+/* Mode toggle */
+.mode-row {
+  display:flex;
+  gap:6px;
+}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Header -->
+  <div class="header">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="10"/>
+        <path d="M12 12 L12 4 M12 12 L18 14 M12 12 L7 17"/>
+      </svg>
+      Fan Controller
+    </div>
+    <div class="conn-badge" onclick="reconnect()">
+      <div class="conn-dot" id="connDot"></div>
+      <span id="connText">قطع</span>
+    </div>
+  </div>
+
+  <!-- Fan cards -->
+  <div class="grid">
+
+    <!-- CPU -->
+    <div class="fan-card" id="cpuCard">
+      <div class="fan-label">CPU</div>
+      <div class="gauge">
+        <svg viewBox="0 0 120 120">
+          <circle class="gauge-bg" cx="60" cy="60" r="52"/>
+          <circle class="gauge-fill" id="cpuGauge" cx="60" cy="60" r="52"
+                  stroke-dasharray="327" stroke-dashoffset="327"/>
+        </svg>
+        <div class="gauge-text">
+          <div class="gauge-temp"><span id="cpuTemp">--</span><span class="unit">°C</span></div>
+          <div class="gauge-rpm"><span id="cpuRpm">0</span> RPM · <span id="cpuPct">0</span>%</div>
+        </div>
+      </div>
+      <div class="slider-row">
+        <label>سرعت</label>
+        <input type="range" id="cpuSlider" min="0" max="100" value="0"
+               oninput="setFan('cpu', this.value)">
+        <span class="val" id="cpuSliderVal">0%</span>
+      </div>
+    </div>
+
+    <!-- GPU -->
+    <div class="fan-card gpu" id="gpuCard">
+      <div class="fan-label">GPU</div>
+      <div class="gauge">
+        <svg viewBox="0 0 120 120">
+          <circle class="gauge-bg" cx="60" cy="60" r="52"/>
+          <circle class="gauge-fill" id="gpuGauge" cx="60" cy="60" r="52"
+                  stroke-dasharray="327" stroke-dashoffset="327"/>
+        </svg>
+        <div class="gauge-text">
+          <div class="gauge-temp"><span id="gpuTemp">--</span><span class="unit">°C</span></div>
+          <div class="gauge-rpm"><span id="gpuRpm">0</span> RPM · <span id="gpuPct">0</span>%</div>
+        </div>
+      </div>
+      <div class="slider-row">
+        <label>سرعت</label>
+        <input type="range" id="gpuSlider" min="0" max="100" value="0"
+               oninput="setFan('gpu', this.value)">
+        <span class="val" id="gpuSliderVal">0%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Profile selector -->
+  <div class="profile-row">
+    <button class="profile-btn" onclick="setProfile(0)">Silent</button>
+    <button class="profile-btn active" onclick="setProfile(1)">Balanced</button>
+    <button class="profile-btn" onclick="setProfile(2)">Performance</button>
+    <button class="profile-btn" onclick="setProfile(3)">Game</button>
+  </div>
+
+  <!-- Bottom buttons -->
+  <div class="bottom-bar">
+    <button class="btn btn-ghost" id="autoBtn" onclick="toggleAuto()">
+      <span id="autoIcon">✓</span> اتوماتیک
+    </button>
+    <button class="btn btn-danger" id="gameBtn" onclick="toggleGame()">
+      🎮 Game Mode
+    </button>
+  </div>
+
+</div>
+
+<script>
+// State
+let gameMode = false;
+let autoMode = true;
+let currentProfile = 1;
+let updateTimer = null;
+
+// pywebview API
+async function api(method, ...args) {
+  if (window.pywebview && window.pywebview.api) {
+    return await window.pywebview.api[method](...args);
+  }
+  return null;
+}
+
+// Initialize
+window.addEventListener('pywebviewready', () => {
+  startUpdates();
+});
+
+// Fallback: try without event
+setTimeout(() => { if (!updateTimer) startUpdates(); }, 2000);
+
+function startUpdates() {
+  if (updateTimer) return;
+  update();
+  updateTimer = setInterval(update, 1500);
+}
+
+async function update() {
+  try {
+    // Get temps
+    const temps = await api('get_temps');
+    if (temps) {
+      document.getElementById('cpuTemp').textContent = Math.round(temps.cpu);
+      document.getElementById('gpuTemp').textContent = Math.round(temps.gpu);
+    }
+
+    // Get status
+    const status = await api('get_status');
+    if (status) {
+      // Connection
+      const dot = document.getElementById('connDot');
+      const text = document.getElementById('connText');
+      if (status.connected) {
+        dot.classList.add('on');
+        if (status.state === 3) text.textContent = 'USB: ' + (status.usb_port || '');
+        else if (status.state === 1) text.textContent = 'WiFi متصل';
+        else text.textContent = 'متصل';
+      } else {
+        dot.classList.remove('on');
+        text.textContent = 'قطع';
+      }
+
+      // CPU
+      document.getElementById('cpuRpm').textContent = status.cpu_rpm || 0;
+      document.getElementById('cpuPct').textContent = status.cpu_pct || 0;
+      updateGauge('cpuGauge', status.cpu_pct || 0);
+      if (autoMode && !gameMode) {
+        document.getElementById('cpuSlider').value = status.cpu_pct || 0;
+        document.getElementById('cpuSliderVal').textContent = (status.cpu_pct || 0) + '%';
+      }
+
+      // GPU
+      document.getElementById('gpuRpm').textContent = status.gpu_rpm || 0;
+      document.getElementById('gpuPct').textContent = status.gpu_pct || 0;
+      updateGauge('gpuGauge', status.gpu_pct || 0);
+      if (autoMode && !gameMode) {
+        document.getElementById('gpuSlider').value = status.gpu_pct || 0;
+        document.getElementById('gpuSliderVal').textContent = (status.gpu_pct || 0) + '%';
+      }
+
+      // Game mode
+      gameMode = status.game || false;
+      const gameBtn = document.getElementById('gameBtn');
+      if (gameMode) {
+        gameBtn.className = 'btn btn-success';
+        gameBtn.textContent = '✓ Game Mode فعال';
+      } else {
+        gameBtn.className = 'btn btn-danger';
+        gameBtn.textContent = '🎮 Game Mode';
+      }
+
+      // Auto mode
+      autoMode = status.auto !== false;
+      const autoBtn = document.getElementById('autoBtn');
+      if (autoMode) {
+        autoBtn.classList.add('active');
+        document.getElementById('autoIcon').textContent = '✓';
+      } else {
+        autoBtn.classList.remove('active');
+        document.getElementById('autoIcon').textContent = '✕';
+      }
+
+      // Profile
+      currentProfile = status.profile || 1;
+      document.querySelectorAll('.profile-btn').forEach((btn, i) => {
+        btn.classList.toggle('active', i === currentProfile);
+      });
+    }
+  } catch (e) {
+    console.error('Update error:', e);
+  }
+}
+
+function updateGauge(id, percent) {
+  const el = document.getElementById(id);
+  const circumference = 327; // 2 * PI * 52
+  const offset = circumference - (percent / 100) * circumference;
+  el.style.strokeDashoffset = offset;
+}
+
+// Controls
+async function setFan(fan, percent) {
+  document.getElementById(fan + 'SliderVal').textContent = percent + '%';
+  await api('set_fan', fan, parseInt(percent), percent == 0 ? 'auto' : 'manual');
+}
+
+async function toggleGame() {
+  gameMode = !gameMode;
+  await api('set_game_mode', gameMode);
+  update();
+}
+
+async function toggleAuto() {
+  autoMode = !autoMode;
+  await api('set_auto_mode', autoMode);
+  update();
+}
+
+async function setProfile(pid) {
+  currentProfile = pid;
+  await api('set_profile', pid);
+  document.querySelectorAll('.profile-btn').forEach((btn, i) => {
+    btn.classList.toggle('active', i === pid);
+  });
+}
+
+async function reconnect() {
+  document.getElementById('connText').textContent = 'در حال اتصال...';
+  await api('reconnect');
+}
+</script>
+</body>
+</html>

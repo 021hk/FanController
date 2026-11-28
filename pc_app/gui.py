@@ -576,138 +576,8 @@ class FanCard(QFrame):
 
 
 # ============================================================
-# Connection Indicator (blinking when connected)
+# Mini Spinning Fan Circle Widget (CPU and GPU)
 # ============================================================
-class ConnectionIndicator(QWidget):
-    """A blinking LED-style indicator that shows connection status.
-    - Red:    Disconnected
-    - Yellow: Connecting (blinking)
-    - Green:  Connected (blinking slowly)
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(24, 24)
-        self._color = "red"
-        self._on = False
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._toggle)
-        self._timer.start(500)  # Blink every 500ms
-        self._connected = False
-
-    def set_connected(self, connected: bool):
-        self._connected = connected
-        if connected:
-            self._color = "green"
-        else:
-            self._color = "red"
-        self.update()
-
-    def _toggle(self):
-        self._on = not self._on
-        self.update()
-
-    def paintEvent(self, _evt):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h = self.width(), self.height()
-        cx, cy = w / 2, h / 2
-        radius = min(w, h) / 2 - 2
-
-        # Determine actual color (blink effect)
-        if self._color == "green":
-            # Slow blink when connected (3s cycle)
-            actual_color = QColor(76, 175, 80) if (int(time.time()) % 2 == 0) else QColor(129, 199, 132)
-        elif self._color == "yellow":
-            # Fast blink when connecting
-            actual_color = QColor(255, 193, 7) if self._on else QColor(121, 85, 0)
-        else:
-            # Steady red when disconnected
-            actual_color = QColor(244, 67, 54)
-
-        # Draw glow
-        if self._color == "green":
-            glow = QColor(actual_color)
-            glow.setAlpha(60)
-            p.setBrush(QBrush(glow))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QPointF(cx, cy), radius + 2, radius + 2)
-
-        # Draw main circle
-        p.setBrush(QBrush(actual_color))
-        p.setPen(QPen(QColor(0, 0, 0, 100), 1))
-        p.drawEllipse(QPointF(cx, cy), radius, radius)
-
-        # Draw highlight
-        highlight = QColor(255, 255, 255, 80)
-        p.setBrush(QBrush(highlight))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(QPointF(cx - radius/3, cy - radius/3), radius/3, radius/3)
-
-
-# ============================================================
-# Fan Output Widget (visual fan speed display + RPM)
-# ============================================================
-class FanOutputWidget(QWidget):
-    """Shows fan output as a circular gauge with percentage and RPM."""
-
-    def __init__(self, label: str, color: str, parent=None, size: int = 100):
-        super().__init__(parent)
-        self.setFixedSize(size, size + 35)
-        self._label = label
-        self._color = QColor(color)
-        self._percent = 0
-        self._rpm = 0
-
-    def set_percent(self, percent: int):
-        self._percent = max(0, min(100, int(percent)))
-        self.update()
-
-    def set_rpm(self, rpm: int):
-        self._rpm = max(0, int(rpm))
-        self.update()
-
-    def paintEvent(self, _evt):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w = self.width()
-        h = self.height() - 35
-        cx, cy = w / 2, h / 2
-        radius = min(w, h) / 2 - 4
-
-        # Background circle
-        p.setBrush(QBrush(QColor(30, 30, 30)))
-        p.setPen(QPen(QColor(60, 60, 60), 2))
-        p.drawEllipse(QPointF(cx, cy), radius, radius)
-
-        # Progress arc (fan speed)
-        if self._percent > 0:
-            pen = QPen(self._color, 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-            p.setPen(pen)
-            start_angle = 90 * 16
-            span_angle = int(-self._percent * 3.6 * 16)
-            p.drawArc(QRectF(cx - radius + 4, cy - radius + 4,
-                             2 * (radius - 4), 2 * (radius - 4)),
-                      start_angle, span_angle)
-
-        # Center percentage text
-        p.setPen(self._color if self._percent > 0 else QColor(120, 120, 120))
-        p.setFont(QFont("Tahoma", 14, QFont.Weight.Bold))
-        text = f"{int(self._percent)}%"
-        p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, text)
-
-        # RPM display below percentage
-        p.setPen(QColor(200, 200, 200))
-        p.setFont(QFont("Tahoma", 8))
-        rpm_text = f"{self._rpm} RPM"
-        p.drawText(QRectF(0, h - 8, w, 16), Qt.AlignmentFlag.AlignCenter, rpm_text)
-
-        # Label below
-        p.setPen(QColor(180, 180, 180))
-        p.setFont(QFont("Tahoma", 9))
-        p.drawText(QRectF(0, h, w, 20), Qt.AlignmentFlag.AlignCenter, self._label)
-
-
 class MiniFanCircle(QWidget):
     """A single circular animated fan blade indicator for mini mode."""
 
@@ -1117,16 +987,6 @@ class FanControllerGUI(QMainWindow):
         self.btn_settings.clicked.connect(self._open_settings)
         ctrl_layout.addWidget(self.btn_settings)
 
-        # Log viewer button (NEW - shows app.log in-app)
-        self.btn_log = QPushButton("📋 لاگ")
-        self.btn_log.setObjectName("MiniButton")
-        self.btn_log.setFixedHeight(32)
-        self.btn_log.setMinimumWidth(70)
-        self.btn_log.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_log.setToolTip("نمایش لاگ برنامه برای عیب‌یابی")
-        self.btn_log.clicked.connect(self._open_log_viewer)
-        ctrl_layout.addWidget(self.btn_log)
-
         # Mini mode button (with text)
         self.btn_mini = QPushButton("🗗 مینی")
         self.btn_mini.setObjectName("MiniButton")
@@ -1151,25 +1011,11 @@ class FanControllerGUI(QMainWindow):
         # ---------- Status bar (connection + profile) ----------
         status_row = QHBoxLayout()
 
-        # Connection indicator (blinking LED)
-        self.conn_indicator = ConnectionIndicator()
-        status_row.addWidget(self.conn_indicator)
-
         status_row.addWidget(QLabel("🔗 اتصال:"))
         self.lbl_conn = QLabel("در حال اتصال...")
         self.lbl_conn.setObjectName("ConnStatus")
         self.lbl_conn.setStyleSheet(f"color: {TEXT_MUTED};")
         status_row.addWidget(self.lbl_conn)
-
-        # Reconnect button
-        self.btn_reconnect = QPushButton("🔄")
-        self.btn_reconnect.setObjectName("MiniButton")
-        self.btn_reconnect.setFixedSize(32, 32)
-        self.btn_reconnect.setToolTip("اتصال مجدد")
-        self.btn_reconnect.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_reconnect.clicked.connect(self._reconnect)
-        status_row.addWidget(self.btn_reconnect)
-
         status_row.addStretch()
 
         status_row.addWidget(QLabel("📊 پروفایل:"))
@@ -1181,45 +1027,12 @@ class FanControllerGUI(QMainWindow):
         status_row.addWidget(self.cmb_profile)
         root.addLayout(status_row)
 
-        # ---------- Game Mode + Auto Mode buttons ----------
-        mode_row = QHBoxLayout()
-
-        # Auto Mode toggle button
-        self.btn_auto = QPushButton("🔄 حالت اتوماتیک: روشن")
-        self.btn_auto.setCheckable(True)
-        self.btn_auto.setChecked(True)
-        self.btn_auto.setObjectName("ModeButton")
-        self.btn_auto.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_auto.setToolTip("حالت اتوماتیک: فن‌ها طبق منحنی دما تنظیم می‌شن\n"
-                                  "اگه خاموش کنید، فن‌ها در سرعت فعلی ثابت می‌مونن")
-        self.btn_auto.clicked.connect(self._toggle_auto_mode)
-        mode_row.addWidget(self.btn_auto)
-
-        mode_row.addStretch()
-
-        # Game Mode button
+        # ---------- Game Mode button ----------
         self.btn_game = QPushButton("🎮  فعال‌سازی حالت گیم (همه فن‌ها ۱۰۰٪)")
         self.btn_game.setObjectName("GameButton")
         self.btn_game.setCheckable(True)
         self.btn_game.clicked.connect(self._toggle_game_mode)
-        mode_row.addWidget(self.btn_game)
-
-        root.addLayout(mode_row)
-
-        # ---------- Fan Output Display (visual gauges) ----------
-        output_title = QLabel("🎛️ خروجی فن‌ها")
-        output_title.setStyleSheet(f"color: {PRIMARY_COLOR}; font-weight: bold; margin-top: 10px;")
-        root.addWidget(output_title)
-
-        output_row = QHBoxLayout()
-        output_row.setSpacing(20)
-        self.fan_output_cpu = FanOutputWidget("CPU Fan", PRIMARY_COLOR, size=100)
-        self.fan_output_gpu = FanOutputWidget("GPU Fan", "#ff5252", size=100)
-        output_row.addStretch()
-        output_row.addWidget(self.fan_output_cpu)
-        output_row.addWidget(self.fan_output_gpu)
-        output_row.addStretch()
-        root.addLayout(output_row)
+        root.addWidget(self.btn_game)
 
         # ---------- Fan cards grid (2 fans: CPU + GPU) ----------
         cards_frame = QFrame()
@@ -1255,16 +1068,6 @@ class FanControllerGUI(QMainWindow):
         root.addWidget(self.chart, stretch=1)
 
     # ---------- Mini / Full mode ----------
-    def _open_log_viewer(self):
-        """Open the in-app log viewer for debugging."""
-        try:
-            from log_viewer import LogViewerDialog
-            dlg = LogViewerDialog(parent=self)
-            dlg.exec()
-        except Exception as e:
-            log.exception(f"Log viewer failed: {e}")
-            QMessageBox.critical(self, "خطا", f"باز کردن لاگ ناموفق:\n{e}")
-
     def _open_settings(self):
         """Open the settings dialog to edit fan curves."""
         try:
@@ -1344,17 +1147,6 @@ class FanControllerGUI(QMainWindow):
         is_on = self.btn_game.isChecked()
         self._on_game_mode(is_on)
 
-    # ---------- Auto mode ----------
-    def _toggle_auto_mode(self):
-        is_on = self.btn_auto.isChecked()
-        self.btn_auto.setText("🔄 حالت اتوماتیک: روشن" if is_on
-                              else "🔄 حالت اتوماتیک: خاموش")
-        log.info(f"Auto mode -> {is_on}")
-        try:
-            self.client._send({"cmd": "auto", "on": bool(is_on)})
-        except Exception as e:
-            log.warning(f"Auto mode send failed: {e}")
-
     # ---------- Manual fan control ----------
     def _on_manual(self, fan: str, value: int):
         # 0% on slider = auto, otherwise manual
@@ -1416,26 +1208,18 @@ class FanControllerGUI(QMainWindow):
         self.status_signal.emit({
             "cpu_pct": s.cpu_pct, "gpu_pct": s.gpu_pct,
             "cpu_temp": s.cpu_temp, "gpu_temp": s.gpu_temp,
-            "cpu_rpm": s.cpu_rpm, "gpu_rpm": s.gpu_rpm,
             "cpu_mode": s.cpu_mode, "gpu_mode": s.gpu_mode,
             "profile": s.profile, "game": s.game,
-            "auto": s.auto_mode,
         })
 
     def _on_state_change(self, state: ConnState):
-        # Use .value to get the integer value of the Enum
-        try:
-            self.state_signal.emit(int(state.value))
-        except (TypeError, AttributeError) as e:
-            log.warning(f"_on_state_change: failed to emit state {state}: {e}")
+        self.state_signal.emit(int(state))
 
     def _apply_status(self, d: dict):
         cpu_temp = d.get("cpu_temp", 0)
         gpu_temp = d.get("gpu_temp", 0)
         cpu_pct = d.get("cpu_pct", 0)
         gpu_pct = d.get("gpu_pct", 0)
-        cpu_rpm = d.get("cpu_rpm", 0)
-        gpu_rpm = d.get("gpu_rpm", 0)
         cpu_mode = d.get("cpu_mode", 0)
         gpu_mode = d.get("gpu_mode", 0)
 
@@ -1444,18 +1228,10 @@ class FanControllerGUI(QMainWindow):
         self._last_gpu_temp = gpu_temp
         self._last_cpu_pct = cpu_pct
         self._last_gpu_pct = gpu_pct
-        self._last_cpu_rpm = cpu_rpm
-        self._last_gpu_rpm = gpu_rpm
 
         # Update cards
         self.cards["cpu"].update_status(cpu_temp, cpu_pct, cpu_mode)
         self.cards["gpu"].update_status(gpu_temp, gpu_pct, gpu_mode)
-
-        # Update fan output gauges (visual display + RPM)
-        self.fan_output_cpu.set_percent(cpu_pct)
-        self.fan_output_cpu.set_rpm(cpu_rpm)
-        self.fan_output_gpu.set_percent(gpu_pct)
-        self.fan_output_gpu.set_rpm(gpu_rpm)
 
         # Chart
         self.chart.push(cpu_temp, gpu_temp)
@@ -1467,12 +1243,6 @@ class FanControllerGUI(QMainWindow):
             "🎮  خاموش کردن حالت گیم" if game else
             "🎮  فعال‌سازی حالت گیم (همه فن‌ها ۱۰۰٪)")
 
-        # Auto mode button
-        auto = bool(d.get("auto", True))
-        self.btn_auto.setChecked(auto)
-        self.btn_auto.setText("🔄 حالت اتوماتیک: روشن" if auto
-                              else "🔄 حالت اتوماتیک: خاموش")
-
         # Mini widget (if visible)
         if self._mini is not None and self._mini.isVisible():
             conn_text = self.lbl_conn.text()
@@ -1482,28 +1252,17 @@ class FanControllerGUI(QMainWindow):
     def _apply_state(self, state_int: int):
         state = ConnState(state_int)
         colors = {
-            ConnState.DISCONNECTED: ("● قطع", DANGER_COLOR, False),
-            ConnState.WS:           (f"● WebSocket @ {self.config.esp_ip}", SUCCESS_COLOR, True),
-            ConnState.HTTP:         (f"● HTTP @ {self.config.esp_ip}", WARN_COLOR, True),
-            ConnState.USB:          (f"● USB @ {self.client.usb_port or self.config.usb_port}", PRIMARY_COLOR, True),
+            ConnState.DISCONNECTED: ("● قطع", DANGER_COLOR),
+            ConnState.WS:           (f"● WebSocket @ {self.config.esp_ip}", SUCCESS_COLOR),
+            ConnState.HTTP:         (f"● HTTP @ {self.config.esp_ip}", WARN_COLOR),
+            ConnState.USB:          (f"● USB @ {self.config.usb_port}", PRIMARY_COLOR),
         }
-        text, color, connected = colors[state]
+        text, color = colors[state]
         self.lbl_conn.setText(text)
         self.lbl_conn.setStyleSheet(
             f"color: {color}; font-weight: bold; padding: 4px 12px;"
             f" border-radius: 10px; background: rgba(255,255,255,0.05);")
-        # Update blinking indicator
-        self.conn_indicator.set_connected(connected)
         self._mini.lbl_conn.setText(text)
-
-    def _reconnect(self):
-        """Manually trigger reconnection to ESP8266."""
-        log.info("Manual reconnect from GUI")
-        self.lbl_conn.setText("● در حال اتصال مجدد...")
-        try:
-            self.client.reconnect()
-        except Exception as e:
-            log.warning(f"Reconnect failed: {e}")
 
     def _poll_once(self):
         pass

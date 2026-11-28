@@ -1,17 +1,15 @@
 """
 hardware_monitor.py - Read CPU / GPU temperatures on Windows 10/11.
 
-Strategy:
-  1. If LibreHardwareMonitor.exe is bundled (in installer), launch it as a
-     background process. LHM.exe self-elevates to admin (UAC prompt once).
-     It creates a WMI namespace "root/LibreHardwareMonitor" exposing all
-     sensors. We query via PowerShell Get-CimInstance (no CLR needed!).
-  2. If user already has OpenHardwareMonitor / LibreHardwareMonitor running
-     (WMI namespace exists), use that directly (no UAC for our app).
-  3. Fallback: nvidia-smi for GPU + WMI thermal zone for CPU (no admin).
+Strategy (no LHM.exe, no admin requirement):
+  1. nvidia-smi.exe for NVIDIA GPU temp (no admin needed)
+  2. WMI MSAcpi_ThermalZoneTemperature for CPU (works on most systems, no admin)
+  3. OpenHardwareMonitor / LibreHardwareMonitor WMI namespace (if user has it
+     installed and running - exposes temps to root/OpenHardwareMonitor or
+     root/LibreHardwareMonitor)
 
-For CPU, we read ALL temperature sensors and pick the HIGHEST
-(hottest core - "Core Max" / "Tctl" / "Package").
+For CPU, we read ALL available temperature sensors and pick the HIGHEST
+(which represents the hottest core - "Core Max" / "Tctl" / "Package").
 """
 
 from __future__ import annotations
@@ -24,37 +22,6 @@ import logging
 log = logging.getLogger(__name__)
 from typing import Optional, Tuple, Callable, List
 from dataclasses import dataclass
-
-
-def _get_search_paths() -> list:
-    """Get all possible locations for bundled files (dev + PyInstaller)."""
-    paths = []
-    meipass = getattr(sys, '_MEIPASS', None)
-    if meipass:
-        paths.append(meipass)
-    if getattr(sys, 'frozen', False):
-        paths.append(os.path.dirname(sys.executable))
-        paths.append(os.path.join(os.path.dirname(sys.executable), "_internal"))
-    paths.append(os.path.dirname(os.path.abspath(__file__)))
-    for p in list(paths):
-        paths.append(os.path.join(p, "lib"))
-        paths.append(os.path.join(p, "LibreHardwareMonitor"))
-    seen = set()
-    unique = []
-    for p in paths:
-        if p and p not in seen and os.path.isdir(p):
-            seen.add(p)
-            unique.append(p)
-    return unique
-
-
-def _find_lhm_exe() -> Optional[str]:
-    """Find LibreHardwareMonitor.exe in any of the search paths."""
-    for p in _get_search_paths():
-        candidate = os.path.join(p, "LibreHardwareMonitor.exe")
-        if os.path.exists(candidate):
-            return candidate
-    return None
 
 
 @dataclass
@@ -106,38 +73,20 @@ def _ps_query(script: str, timeout: int = 5) -> str:
 
 
 class HardwareMonitor:
-    """Reads CPU (hottest core) + GPU temps.
-
-    Launches bundled LibreHardwareMonitor.exe as a background process to
-    expose all hardware sensors via WMI. Our app itself doesn't need admin,
-    but LHM.exe will trigger one UAC prompt when it starts.
-    """
+    """Reads CPU (hottest core) + GPU temps without admin requirement."""
 
     def __init__(self, cpu_sensor: str = "", gpu_sensor: str = ""):
         self.cpu_sensor_filter = cpu_sensor
         self.gpu_sensor_filter = gpu_sensor
-        self._lhm_process: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
-
-        log.info(f"Python: {sys.version}")
-        log.info(f"Frozen: {getattr(sys, 'frozen', False)}")
-        log.info(f"_MEIPASS: {getattr(sys, '_MEIPASS', 'N/A')}")
-
-        # Detect available sources BEFORE launching LHM
+        # Detect available sources
         self._has_nvidia_smi = self._detect_nvidia_smi()
-        self._has_ohm_wmi = self._detect_ohm_wmi()
+        self._has_ohm_wmi = self._detect_ohm_wmi()  # OpenHardwareMonitor / LHM namespace
 
-        log.info(f"Sensor sources (before LHM launch):")
+        log.info(f"Hardware monitor initialized:")
         log.info(f"  nvidia-smi: {'yes' if self._has_nvidia_smi else 'no'}")
-        log.info(f"  OHM/LHM WMI (existing): {'yes' if self._has_ohm_wmi else 'no'}")
+        log.info(f"  OHM/LHM WMI: {'yes' if self._has_ohm_wmi else 'no'}")
         log.info(f"  Admin: {'yes' if self._is_admin() else 'no'}")
-
-        # If WMI namespace doesn't exist, try to launch bundled LHM.exe
-        if not self._has_ohm_wmi:
-            self._launch_lhm()
-            time.sleep(2)
-            self._has_ohm_wmi = self._detect_ohm_wmi()
-            log.info(f"OHM/LHM WMI (after launch): {'yes' if self._has_ohm_wmi else 'no'}")
 
     @staticmethod
     def _is_admin() -> bool:
@@ -149,42 +98,8 @@ class HardwareMonitor:
         except Exception:
             return False
 
-    def _launch_lhm(self):
-        """Launch bundled LibreHardwareMonitor.exe as a background process.
-        LHM.exe will self-elevate to admin (UAC prompt).
-        It creates WMI namespace root/LibreHardwareMonitor (v0.9.4 only)."""
-        lhm_exe = _find_lhm_exe()
-        if lhm_exe is None:
-            log.warning("LibreHardwareMonitor.exe not found in search paths")
-            log.warning(f"Searched: {_get_search_paths()}")
-            return
-
-        log.info(f"Found LHM.exe at: {lhm_exe}")
-        try:
-            # Launch LHM.exe with --run flag (silent, no window)
-            # LHM v0.9.4 supports: --run (start minimized)
-            self._lhm_process = subprocess.Popen(
-                [lhm_exe, "--run"],
-                startupinfo=_startupinfo(),
-                creationflags=_creationflags(),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            log.info(f"LHM.exe started (PID={self._lhm_process.pid})")
-            log.info("Waiting for LHM to initialize WMI namespace (5 seconds)...")
-            # Give LHM more time to start (it has to self-elevate + load drivers)
-            time.sleep(5)
-            # Check if process is still alive
-            if self._lhm_process.poll() is not None:
-                log.warning(f"LHM.exe exited with code {self._lhm_process.returncode}")
-                log.warning("LHM.exe may have failed to start (UAC declined?)")
-                self._lhm_process = None
-            else:
-                log.info("LHM.exe is running, WMI namespace should be available")
-        except Exception as e:
-            log.error(f"LHM.exe launch failed: {e}", exc_info=True)
-
     def _detect_nvidia_smi(self) -> bool:
+        """Check if nvidia-smi.exe is available."""
         candidates = [
             r"C:\Windows\System32\nvidia-smi.exe",
             r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
@@ -193,6 +108,7 @@ class HardwareMonitor:
             if os.path.exists(c):
                 log.info(f"nvidia-smi found: {c}")
                 return True
+        # Try 'where'
         out = _ps_query("(Get-Command nvidia-smi -ErrorAction SilentlyContinue).Source")
         if out and os.path.exists(out):
             log.info(f"nvidia-smi found via where: {out}")
@@ -201,6 +117,7 @@ class HardwareMonitor:
 
     def _detect_ohm_wmi(self) -> bool:
         """Check if OpenHardwareMonitor or LibreHardwareMonitor WMI namespace exists."""
+        # Try LibreHardwareMonitor namespace
         out = _ps_query(
             'try { (Get-CimInstance -Namespace "root/LibreHardwareMonitor" '
             '-ClassName Sensor -ErrorAction Stop | Measure-Object).Count } '
@@ -209,6 +126,7 @@ class HardwareMonitor:
         if out and out != "0":
             log.info("LibreHardwareMonitor WMI namespace available")
             return True
+        # Try OpenHardwareMonitor namespace
         out = _ps_query(
             'try { (Get-CimInstance -Namespace "root/OpenHardwareMonitor" '
             '-ClassName Sensor -ErrorAction Stop | Measure-Object).Count } '
@@ -223,6 +141,7 @@ class HardwareMonitor:
         """Read CPU (hottest core) + GPU temperatures."""
         t = Temps()
 
+        # 1. Try OpenHardwareMonitor / LibreHardwareMonitor WMI (most accurate)
         if self._has_ohm_wmi:
             try:
                 t = self._read_ohm_wmi()
@@ -232,38 +151,19 @@ class HardwareMonitor:
             except Exception as e:
                 log.debug(f"OHM/LHM WMI read failed: {e}")
 
+        # 2. Fallback: nvidia-smi for GPU + WMI thermal zone for CPU
         t = self._read_fallbacks()
         log.debug(f"Fallback: CPU={t.cpu:.1f}°C GPU={t.gpu:.1f}°C")
         return t
 
     def _read_ohm_wmi(self) -> Temps:
         """Query OpenHardwareMonitor / LibreHardwareMonitor WMI namespace.
-        Picks the HIGHEST CPU core temperature (hottest core).
-        GPU detection: prefer sensors with 'gpu' in name/parent, then fallback."""
+        Picks the HIGHEST CPU core temperature (hottest core)."""
         t = Temps()
+        # Query both namespaces; LHM is preferred
         namespaces = ["root/LibreHardwareMonitor", "root/OpenHardwareMonitor"]
-        cpu_temps: List[Tuple[float, str, str]] = []
-        gpu_temps_strict: List[Tuple[float, str, str]] = []  # Sensor explicitly says "GPU"
-        gpu_temps_heuristic: List[Tuple[float, str, str]] = []  # Non-CPU temps
-        all_temps: List[Tuple[float, str, str]] = []  # For debugging
-
-        # Keywords that EXCLUDE a sensor from being GPU
-        non_gpu_keywords = [
-            "motherboard", "hdd", "ssd", "disk", "drive", "fan",
-            "usb", "network", "ethernet", "wifi", "bluetooth",
-            "psu", "battery", "acpi", "thermal zone", "system",
-            "super io", "lpc", "tcase", "aux", "ambient",
-            "nvme", "sata", "pcie",        # SSD/HDD controllers
-            "temperature #", "temperature 1",  # Motherboard temp sensors
-            "memory",                     # RAM (not GPU memory)
-        ]
-
-        # CPU keywords that EXCLUDE a sensor from being a real CPU temp
-        # (Distance to TjMax is NOT a temperature - it's how far from max)
-        cpu_exclude_keywords = [
-            "distance to tjmax", "distance", "tjmax",
-            "core average", "average",
-        ]
+        cpu_temps: List[Tuple[float, str, str]] = []  # (value, name, parent)
+        gpu_temps: List[Tuple[float, str, str]] = []
 
         for ns in namespaces:
             ps_script = (
@@ -294,80 +194,44 @@ class HardwareMonitor:
                     continue
                 sensor_name = parts[1] if len(parts) > 1 else ""
                 parent = parts[2] if len(parts) > 2 else ""
-                all_temps.append((val, sensor_name, parent))
                 sn_lower = sensor_name.lower()
                 parent_lower = parent.lower()
-                combined = sn_lower + " " + parent_lower
 
-                # GPU check FIRST (more specific) - if parent or name has "gpu"
-                # This must come before CPU check, because "GPU Core" contains "core"
-                is_gpu_by_parent = any(k in parent_lower for k in [
-                    "gpu", "nvidiagpu", "amdgpu", "intelgpu",
-                    "gpu-nvidia", "gpu-amd", "gpu-intel"
+                # CPU sensors: cores, package, Tctl, Tdie
+                is_cpu = any(k in sn_lower for k in [
+                    "cpu", "core", "package", "tdie", "tctl", "cpu package",
+                    "cpu graphics"
+                ]) or any(k in parent_lower for k in [
+                    "cpu", "amdcpu", "intelcpu"
                 ])
-                is_gpu_by_name = any(k in sn_lower for k in [
-                    "gpu", "hot spot", "hotspot",
-                    "gpu core", "gpu memory", "gpu hot"
+                # GPU sensors
+                is_gpu = any(k in sn_lower for k in [
+                    "gpu", "hot spot", "hotspot", "memory junction", "gpu hotspot"
+                ]) or any(k in parent_lower for k in [
+                    "gpu", "nvidiagpu", "amdgpu", "intelgpu"
                 ])
 
-                # Check if it's NOT a GPU (motherboard, drive, etc.)
-                is_non_gpu = any(k in combined for k in non_gpu_keywords)
-
-                if (is_gpu_by_parent or is_gpu_by_name) and not is_non_gpu:
-                    gpu_temps_strict.append((val, sensor_name, parent))
-                    continue
-
-                # CPU: only if parent has cpu keywords AND name doesn't have GPU
-                # Exclude "Distance to TjMax" (it's not a temperature, it's delta)
-                is_cpu_parent = any(k in parent_lower for k in [
-                    "intelcpu", "amdcpu"
-                ]) or (any(k in sn_lower for k in ["cpu", "package", "tdie", "tctl"])
-                       and "gpu" not in combined)
-
-                is_cpu_excluded = any(k in sn_lower for k in cpu_exclude_keywords)
-
-                if is_cpu_parent and not is_cpu_excluded:
+                if is_cpu:
                     cpu_temps.append((val, sensor_name, parent))
-                    continue
+                elif is_gpu:
+                    gpu_temps.append((val, sensor_name, parent))
 
-                # Heuristic GPU: non-CPU, non-motherboard temp > 30°C
-                if not is_non_gpu and val > 30:
-                    gpu_temps_heuristic.append((val, sensor_name, parent))
+            if cpu_temps or gpu_temps:
+                break  # Got data from this namespace, no need to try the other
 
-            if cpu_temps or gpu_temps_strict:
-                break
-
-        # Log ALL detected sensors for debugging (ALWAYS log, not just debug level)
-        if all_temps:
-            log.warning(f"LHM WMI: detected {len(all_temps)} temperature sensors:")
-            for val, name, parent in all_temps[:30]:
-                log.warning(f"  {val:.1f}°C | {name} | {parent}")
-
-        # Pick the HIGHEST temperature (hottest core) for CPU
+        # Pick the HIGHEST temperature (hottest core for CPU, hot spot for GPU)
         if cpu_temps:
             cpu_temps.sort(key=lambda x: -x[0])
             t.cpu = cpu_temps[0][0]
             t.cpu_name = cpu_temps[0][2] or cpu_temps[0][1]
-            t.cpu_sensor_path = "LHM-WMI"
-            log.warning(f"CPU picked: {t.cpu:.1f}°C from '{cpu_temps[0][1]}' ({len(cpu_temps)} cores)")
-
-        # GPU: prefer strict matches, then heuristic
-        if gpu_temps_strict:
-            gpu_temps_strict.sort(key=lambda x: -x[0])
-            t.gpu = gpu_temps_strict[0][0]
-            t.gpu_name = gpu_temps_strict[0][2] or gpu_temps_strict[0][1]
-            t.gpu_sensor_path = "LHM-WMI"
-            log.warning(f"GPU (strict): {t.gpu:.1f}°C from '{gpu_temps_strict[0][1]}' "
-                        f"({len(gpu_temps_strict)} sensors)")
-        elif gpu_temps_heuristic:
-            gpu_temps_heuristic.sort(key=lambda x: -x[0])
-            t.gpu = gpu_temps_heuristic[0][0]
-            t.gpu_name = gpu_temps_heuristic[0][2] or gpu_temps_heuristic[0][1]
-            t.gpu_sensor_path = "LHM-WMI-heuristic"
-            log.warning(f"GPU (heuristic): {t.gpu:.1f}°C from '{gpu_temps_heuristic[0][1]}' "
-                        f"({len(gpu_temps_heuristic)} candidates)")
-        else:
-            log.warning("NO GPU temp found in LHM WMI sensors")
+            t.cpu_sensor_path = "OHM-WMI"
+            log.debug(f"CPU: picked {t.cpu:.1f}°C from {cpu_temps[0][1]} "
+                      f"({len(cpu_temps)} cores available)")
+        if gpu_temps:
+            gpu_temps.sort(key=lambda x: -x[0])
+            t.gpu = gpu_temps[0][0]
+            t.gpu_name = gpu_temps[0][2] or gpu_temps[0][1]
+            t.gpu_sensor_path = "OHM-WMI"
 
         return t
 
@@ -375,6 +239,7 @@ class HardwareMonitor:
         """Fallback: nvidia-smi for GPU + WMI thermal zone for CPU."""
         t = Temps()
 
+        # GPU via nvidia-smi (no admin needed)
         if self._has_nvidia_smi:
             try:
                 out = _ps_query(
@@ -390,6 +255,7 @@ class HardwareMonitor:
             except Exception as e:
                 log.debug(f"nvidia-smi read failed: {e}")
 
+        # CPU via WMI MSAcpi_ThermalZoneTemperature (no admin needed)
         if t.cpu == 0:
             out = _ps_query(
                 'try { '
@@ -400,12 +266,14 @@ class HardwareMonitor:
                 '} catch { }'
             )
             if out and out.isdigit():
+                # WMI returns temp in tenths of Kelvin
                 temp_k = int(out) / 10.0
                 temp_c = temp_k - 273.15
                 if 0 < temp_c < 150:
                     t.cpu = temp_c
                     t.cpu_name = "ACPI Thermal Zone"
                     t.cpu_sensor_path = "WMI-ACPI"
+                    log.debug(f"CPU: {t.cpu:.1f}°C from ACPI thermal zone")
 
         return t
 
@@ -416,21 +284,13 @@ class HardwareMonitor:
             time.sleep(interval)
 
     def close(self):
-        """Terminate the LHM background process if we started it."""
-        if self._lhm_process:
-            try:
-                self._lhm_process.terminate()
-                self._lhm_process.wait(timeout=3)
-                log.info("LHM process terminated")
-            except Exception as e:
-                log.warning(f"LHM terminate failed: {e}")
-                try:
-                    self._lhm_process.kill()
-                except Exception:
-                    pass
-            self._lhm_process = None
+        """Nothing to clean up (no background processes)."""
+        pass
 
 
+# ============================================================
+# Admin check helper (kept for compatibility)
+# ============================================================
 def is_admin() -> bool:
     if os.name != "nt":
         return os.geteuid() == 0
