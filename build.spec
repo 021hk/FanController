@@ -1,20 +1,45 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Fan Controller v3.0 - Lightweight PyInstaller spec"""
+"""Fan Controller v3.1 - pywebview + pythonnet (properly bundled)"""
 
 import os
+import sys
+from PyInstaller.utils.hooks import collect_submodules, collect_data_files
 
 block_cipher = None
+
+# CRITICAL: Include pythonnet and all its dependencies
 hiddenimports = [
     'webview',
     'webview.platforms.edgechromium',
+    'webview.platforms.winforms',
     'serial',
     'serial.tools.list_ports',
     'websocket',
+    # pythonnet / clr modules
+    'clr',
+    'pythonnet',
+    'System',
+    'System.Windows.Forms',
+    'System.Drawing',
+    'clr_loader',
+    'clr_loader.ffi',
+    'clr_loader.ffi.coreclr',
+    'clr_loader.ffi.mono',
+    'clr_loader.ffi.netfx',
 ]
 
+# Collect pythonnet data files
 datas = [
     ('web', 'web'),
 ]
+datas += collect_data_files('pythonnet')
+datas += collect_data_files('clr_loader')
+datas += collect_data_files('webview')
+
+# Also collect submodules
+hiddenimports += collect_submodules('pythonnet')
+hiddenimports += collect_submodules('clr_loader')
+hiddenimports += collect_submodules('webview')
 
 a = Analysis(
     ['main.py'],
@@ -25,10 +50,10 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
+    # DO NOT exclude clr or pythonnet!
     excludes=['tkinter', 'test', 'unittest', 'pydoc', 'doctest',
               'distutils', 'setuptools', 'pip',
-              'PyQt6', 'PyQt5', 'PySide6', 'PySide2',
-              'clr', 'pythonnet'],
+              'PyQt6', 'PyQt5', 'PySide6', 'PySide2'],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,

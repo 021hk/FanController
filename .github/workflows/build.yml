@@ -1,4 +1,4 @@
-name: Build Fan Controller v3.0 (Lightweight)
+name: Build Fan Controller v3.1
 
 on:
   push:
@@ -9,6 +9,9 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write
+
     steps:
       - uses: actions/checkout@v4
 
@@ -18,20 +21,37 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install -r requirements.txt pyinstaller
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pywin32
 
-      - name: Build
+      - name: Build with PyInstaller
         run: pyinstaller build.spec --noconfirm --clean
 
-      - name: Upload artifact
+      - name: List build output
+        run: dir dist\FanController\
+
+      - name: Upload portable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FanController-v3
+          name: FanController-v3-portable
           path: dist/FanController/
+
+      - name: Create installer with Inno Setup
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FanController-v3-installer
+          path: dist/FanController-v3-Setup.exe
 
       - name: Release on tag
         if: startsWith(github.ref, 'refs/tags/v3')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/FanController/
+          files: |
+            dist/FanController-v3-Setup.exe
           name: FanController ${{ github.ref_name }} (Lightweight)
+          draft: false
+          prerelease: false

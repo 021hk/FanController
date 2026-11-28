@@ -471,15 +471,35 @@ class Api:
 # Main Entry Point
 # ============================================================
 def main():
+    # CRITICAL: Initialize pythonnet BEFORE importing webview
+    try:
+        import clr
+        log.info("pythonnet (clr) loaded successfully")
+    except ImportError:
+        log.error("pythonnet not installed - pywebview will fail!")
+        log.error("Install with: pip install pythonnet")
+        return
+    except Exception as e:
+        log.warning(f"pythonnet init warning: {e}")
+
     import webview
 
     api = Api()
     api.init()
 
-    # Create window
+    # Resolve HTML path (works in both dev and PyInstaller)
+    if getattr(sys, 'frozen', False):
+        # PyInstaller mode
+        html_path = os.path.join(sys._MEIPASS, 'web', 'index.html')
+    else:
+        # Dev mode
+        html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web', 'index.html')
+
+    log.info(f"HTML path: {html_path}")
+
     webview.create_window(
         title="Fan Controller",
-        url=os.path.join(os.path.dirname(__file__), "web", "index.html"),
+        url=html_path,
         js_api=api,
         width=900,
         height=620,
@@ -488,8 +508,8 @@ def main():
         easy_drag=False,
     )
 
-    log.info("=== Fan Controller v3.0 (Lightweight) started ===")
-    webview.start(debug=False)
+    log.info("=== Fan Controller v3.1 (Lightweight) started ===")
+    webview.start(debug=False, gui='edgechromium')
 
     api.quit()
     log.info("=== Fan Controller stopped ===")
